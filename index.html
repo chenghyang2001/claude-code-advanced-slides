@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Code Advanced — 19 章簡報</title>
+<style>
+  :root{ --bg:#0f1116; --panel:#1a1d27; --fg:#e7e9ee; --mut:#9aa3b2; --acc:#6c8cff; --line:#2a2f3d; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif; }
+  body{ display:flex; flex-direction:column; height:100vh; overflow:hidden; }
+  header{ padding:8px 14px; background:var(--panel); border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  header h1{ font-size:15px; margin:0; font-weight:700; white-space:nowrap; }
+  .chapsel{ background:var(--bg); color:var(--fg); border:1px solid var(--line);
+    border-radius:6px; padding:5px 8px; font-size:13px; max-width:46vw; }
+  .info{ color:var(--mut); font-size:12px; white-space:nowrap; }
+  main{ flex:1; display:flex; align-items:center; justify-content:center; position:relative;
+    background:#000; overflow:hidden; }
+  main img{ max-width:100%; max-height:100%; object-fit:contain; display:block; }
+  .nav{ position:absolute; top:0; height:100%; width:18%; cursor:pointer; border:0; background:transparent;
+    color:rgba(255,255,255,.35); font-size:40px; }
+  .nav:hover{ background:rgba(255,255,255,.06); color:#fff; }
+  .nav.prev{ left:0; } .nav.next{ right:0; }
+  /* 進度條 */
+  #progress{ position:absolute; left:0; bottom:0; height:3px; width:0; background:var(--acc); }
+  footer{ background:var(--panel); border-top:1px solid var(--line); padding:8px 14px;
+    display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:13px; }
+  footer button, .seg button{ background:var(--bg); color:var(--fg); border:1px solid var(--line);
+    border-radius:6px; padding:6px 10px; cursor:pointer; font-size:13px; }
+  footer button:hover{ border-color:var(--acc); }
+  #play{ min-width:84px; font-weight:700; }
+  #play.on{ background:var(--acc); color:#fff; border-color:var(--acc); }
+  .seg{ display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .seg button{ border:0; border-right:1px solid var(--line); border-radius:0; padding:6px 9px; }
+  .seg button:last-child{ border-right:0; }
+  .seg button.sel{ background:var(--acc); color:#fff; }
+  .lbl{ color:var(--mut); font-size:12px; }
+  .spacer{ flex:1; }
+  @media(max-width:680px){ header h1{display:none;} .chapsel{max-width:60vw;} }
+</style>
+</head>
+<body>
+<header>
+  <h1>Claude Code Advanced</h1>
+  <select id="chapsel" class="chapsel" title="章節導覽"></select>
+  <span class="info" id="info">—</span>
+</header>
+
+<main>
+  <button class="nav prev" id="prev" title="上一頁 (←)">‹</button>
+  <img id="slide" alt="slide">
+  <button class="nav next" id="next" title="下一頁 (→)">›</button>
+  <div id="progress"></div>
+</main>
+
+<footer>
+  <button id="play" title="播放/暫停 (空白鍵)">▶ 播放</button>
+
+  <span class="lbl">間隔</span>
+  <span class="seg" id="intervals"></span>
+
+  <span class="lbl">循環</span>
+  <span class="seg" id="loopmode">
+    <button data-loop="chapter">本章循環</button>
+    <button data-loop="all" class="sel">全部循環</button>
+  </span>
+
+  <span class="spacer"></span>
+  <button id="prevch" title="上一章">⟸ 上一章</button>
+  <button id="nextch" title="下一章">下一章 ⟹</button>
+</footer>
+
+<script>
+/* ── 章節清單（標題 + 該章頁數）；圖片命名 png/chNN_pPPP.png ── */
+const CH=[
+ {t:"第01章｜快速上手：5 個必備技巧", c:10},
+ {t:"第02章｜平行化：最大的生產力倍增器", c:16},
+ {t:"第03章｜計畫模式與前置設定", c:11},
+ {t:"第04章｜脈絡管理：別把上下文塞爆的藝術", c:10},
+ {t:"第05章｜GSD：把事情做完的框架", c:12},
+ {t:"第06章｜Ralph：用 Claude Code 全自動開發", c:16},
+ {t:"第07章｜精通 CLAUDE.md", c:15},
+ {t:"第08章｜設定組態", c:17},
+ {t:"第09章｜官方外掛：擴充 Claude Code", c:8},
+ {t:"第10章｜既有專案：導入 Claude Code", c:10},
+ {t:"第11章｜大規模程式開發", c:10},
+ {t:"第12章｜自動化", c:11},
+ {t:"第13章｜代理編排", c:13},
+ {t:"第14章｜進階技巧", c:12},
+ {t:"第15章｜安全性與成本", c:14},
+ {t:"第16章｜快速參考手冊", c:6},
+ {t:"第17章｜資源", c:6},
+ {t:"第18章｜關於作者", c:6},
+ {t:"第19章｜術語表", c:17},
+];
+const INTERVALS=[5,10,20,30,60];     // 秒
+let chi=0, pg=1;                      // 當前章 index、頁(1-based)
+let playing=false, intervalSec=10, loopMode="all", timer=null;
+
+const pad2=n=>String(n).padStart(2,"0");
+const pad3=n=>String(n).padStart(3,"0");
+const imgEl=document.getElementById("slide");
+const infoEl=document.getElementById("info");
+const sel=document.getElementById("chapsel");
+const playBtn=document.getElementById("play");
+const prog=document.getElementById("progress");
+
+/* 章節下拉 */
+CH.forEach((c,i)=>{ const o=document.createElement("option"); o.value=i; o.textContent=c.t; sel.appendChild(o); });
+
+/* 間隔按鈕 */
+const segI=document.getElementById("intervals");
+INTERVALS.forEach(s=>{ const b=document.createElement("button"); b.textContent=s+"s"; b.dataset.sec=s;
+  if(s===intervalSec) b.classList.add("sel");
+  b.onclick=()=>{ intervalSec=s; [...segI.children].forEach(x=>x.classList.toggle("sel",+x.dataset.sec===s)); if(playing) startTimer(); };
+  segI.appendChild(b); });
+
+/* 循環模式 */
+document.querySelectorAll("#loopmode button").forEach(b=>{
+  b.onclick=()=>{ loopMode=b.dataset.loop;
+    document.querySelectorAll("#loopmode button").forEach(x=>x.classList.toggle("sel",x.dataset.loop===loopMode)); };
+});
+
+function src(c,p){ return `png/ch${pad2(c+1)}_p${pad3(p)}.png`; }
+function render(){
+  imgEl.src=src(chi,pg);
+  sel.value=chi;
+  infoEl.textContent=`${CH[chi].t}　—　${pg} / ${CH[chi].c}　（全書第 ${absIndex()+1} / ${total()} 張）`;
+  preload();
+}
+function total(){ return CH.reduce((a,c)=>a+c.c,0); }
+function absIndex(){ let a=0; for(let i=0;i<chi;i++)a+=CH[i].c; return a+pg-1; }
+function preload(){ // 預載下一張，播放較順
+  const n=nextPos(chi,pg,true); if(n){ const im=new Image(); im.src=src(n.c,n.p); }
+}
+/* 計算下一頁位置；peek=true 只試算不套用循環邊界副作用 */
+function nextPos(c,p){
+  if(p < CH[c].c) return {c, p:p+1};
+  // 章末
+  if(loopMode==="chapter") return {c, p:1};            // 本章循環 → 回該章第一頁
+  const nc=(c+1)%CH.length;                              // 全部循環 → 下一章（最後章→第一章）
+  return {c:nc, p:1};
+}
+function prevPos(c,p){
+  if(p>1) return {c, p:p-1};
+  if(loopMode==="chapter") return {c, p:CH[c].c};
+  const pc=(c-1+CH.length)%CH.length;
+  return {c:pc, p:CH[pc].c};
+}
+function goNext(){ const n=nextPos(chi,pg); chi=n.c; pg=n.p; render(); }
+function goPrev(){ const n=prevPos(chi,pg); chi=n.c; pg=n.p; render(); }
+function gotoChapter(i){ chi=((i%CH.length)+CH.length)%CH.length; pg=1; render(); }
+
+/* 自動播放 */
+function startTimer(){
+  stopTimer();
+  // 進度條動畫
+  prog.style.transition="none"; prog.style.width="0";
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    prog.style.transition=`width ${intervalSec}s linear`; prog.style.width="100%";
+  }));
+  timer=setInterval(goNext, intervalSec*1000);
+}
+function stopTimer(){ if(timer){ clearInterval(timer); timer=null; } prog.style.transition="none"; prog.style.width="0"; }
+function setPlay(on){ playing=on; playBtn.classList.toggle("on",on); playBtn.textContent=on?"⏸ 暫停":"▶ 播放";
+  if(on) startTimer(); else stopTimer(); }
+
+/* 換頁時若在播放，重置進度條與計時 */
+const _render=render;
+render=function(){ _render(); if(playing) startTimer(); };
+
+/* 事件 */
+document.getElementById("next").onclick=goNext;
+document.getElementById("prev").onclick=goPrev;
+document.getElementById("nextch").onclick=()=>gotoChapter(chi+1);
+document.getElementById("prevch").onclick=()=>gotoChapter(chi-1);
+sel.onchange=()=>gotoChapter(+sel.value);
+playBtn.onclick=()=>setPlay(!playing);
+document.addEventListener("keydown",e=>{
+  if(e.key==="ArrowRight"){ goNext(); }
+  else if(e.key==="ArrowLeft"){ goPrev(); }
+  else if(e.key===" "){ e.preventDefault(); setPlay(!playing); }
+  else if(e.key==="PageDown"){ gotoChapter(chi+1); }
+  else if(e.key==="PageUp"){ gotoChapter(chi-1); }
+});
+
+render();
+</script>
+</body>
+</html>
